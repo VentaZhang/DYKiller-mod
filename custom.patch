@@ -1,7 +1,12 @@
 diff -ruN '--exclude=.git' dy-orig/src/Features/VideoFullscreen/DKVideoGeometry.xm dykiller-src/src/Features/VideoFullscreen/DKVideoGeometry.xm
 --- dy-orig/src/Features/VideoFullscreen/DKVideoGeometry.xm	2026-12-27 12:24:48.193335233 +0800
-+++ dykiller-src/src/Features/VideoFullscreen/DKVideoGeometry.xm	2026-12-27 13:15:51.332423705 +0800
-@@ -25,7 +25,7 @@
++++ dykiller-src/src/Features/VideoFullscreen/DKVideoGeometry.xm	2026-12-27 14:07:14.765118687 +0800
+@@ -21,11 +21,11 @@
+ static NSUInteger gRestoreCount = 0;
+ 
+ BOOL DKVideoFullscreenOn(void) {
+-    return DKPrefBool(DKKeyVideoFullscreen);
++    return NO; // mod v4: 关全屏钉位，评论原生缩小
  }
  
  BOOL DKCommentFreezeOn(void) {
