@@ -1,5 +1,5 @@
 --- a/src/Features/VideoFullscreen/DKVideoFeedTable.xm	2026-12-27 12:24:48.193335233 +0800
-+++ b/src/Features/VideoFullscreen/DKVideoFeedTable.xm	2026-12-27 16:28:40.262352848 +0800
++++ b/src/Features/VideoFullscreen/DKVideoFeedTable.xm	2026-12-27 16:55:52.574417058 +0800
 @@ -216,7 +216,7 @@
  // iPad 旋转会通过 autoresizing 同时增减 HUD 高度；评论原生缩小态继续由宿主管理。
  static BOOL DKFeedHUDPinsBothDirections(UIView *view) {
@@ -10,8 +10,8 @@
      return [owner respondsToSelector:@selector(isCommentVCShowing)] && ![owner isCommentVCShowing];
  }
 --- a/src/Features/VideoFullscreen/DKVideoFullscreen.h	2026-12-27 12:24:48.193335233 +0800
-+++ b/src/Features/VideoFullscreen/DKVideoFullscreen.h	2026-12-27 16:28:40.262454630 +0800
-@@ -12,9 +12,15 @@
++++ b/src/Features/VideoFullscreen/DKVideoFullscreen.h	2026-12-27 16:55:52.574508625 +0800
+@@ -12,9 +12,24 @@
  /// 视频全屏总开关。
  BOOL DKVideoFullscreenOn(void);
  
@@ -22,23 +22,24 @@
 +/// 评论区冻结视频独立开关（默认关闭；开启后打开评论区时保持视频全屏铺底）。
 +BOOL DKFreezeVideoOnCommentOn(void);
 +
-+/// 当前视频容器上下文是否处于评论区打开态（综合面板槽位、全屏评论与宿主 isCommentVCShowing）。
++/// 当前视频容器上下文是否处于评论区打开态（基于评论控制器生命周期、播放器缩窗态与宿主状态）。
 +BOOL DKCommentPanelActiveForView(UIView *view);
++
++/// 给定窗口是否存在活跃的 AWECommentContainerViewController（实现在 DKVideoPageChrome.xm）。
++BOOL DKCommentPanelTrackedOnWindow(UIWindow *window);
++
++/// 判断视图对应的 AWEDPlayerViewController_Merge 是否处于评论缩窗态（实现在 DKVideoPageChrome.xm）。
++BOOL DKMergeIsCommentShrunk(UIView *view);
++
++/// 清除指定窗口播放器容器的评论缩窗标记并重钉回全屏目标（window 为 nil 时处理全部）。
++void DKReapplyVideoFullscreenForWindow(UIWindow *window);
 +
  /// 视频容器当前应有的目标 frame；未生效或条件不足时返回 CGRectNull。
  CGRect DKVideoContainerTargetFrame(UIView *view);
  
 --- a/src/Features/VideoFullscreen/DKVideoGeometry.xm	2026-12-27 12:24:48.193335233 +0800
-+++ b/src/Features/VideoFullscreen/DKVideoGeometry.xm	2026-12-27 16:28:40.262536443 +0800
-@@ -6,6 +6,7 @@
- #import "DKPlaybackOverlay.h"
- #import "DKTabBarBackdrop.h"
- #import "DKTabBarPageImmersion.h"
-+#import "DKCommentGlass.h"
- #import "DKGlassGuard.h"
- #import "DKKeys.h"
- #import "DKSettings.h"
-@@ -28,6 +29,28 @@
++++ b/src/Features/VideoFullscreen/DKVideoGeometry.xm	2026-12-27 16:55:52.574582225 +0800
+@@ -28,6 +28,25 @@
      return DKGlassOSAvailable() && DKPrefBool(DKKeyCommentGlass);
  }
  
@@ -47,12 +48,9 @@
 +}
 +
 +BOOL DKCommentPanelActiveForView(UIView *view) {
++    if (DKMergeIsCommentShrunk(view)) return YES;
++    if (DKCommentPanelTrackedOnWindow(view.window)) return YES;
 +    if (DKCommentFullPanelOnScreen()) return YES;
-+
-+    UIView *slot = DKCommentGlassCurrentSlot();
-+    if (slot && slot.window && !slot.hidden && slot.alpha > 0.01) {
-+        if (!view || !view.window || slot.window == view.window) return YES;
-+    }
 +
 +    UIResponder *responder = view.nextResponder;
 +    for (NSUInteger i = 0; responder && i < 16; i++, responder = responder.nextResponder) {
@@ -67,7 +65,7 @@
  void DKVideoFullscreenRegisterRestore(void (*restore)(void)) {
      if (!restore || gRestoreCount >= sizeof(gRestoreHooks) / sizeof(gRestoreHooks[0])) return;
      gRestoreHooks[gRestoreCount++] = restore;
-@@ -74,7 +97,8 @@
+@@ -74,7 +93,8 @@
  // 视频容器目标 frame：全屏且比例达标时拉满 Cell 满高，其余情况钉在父视图自然满幅以抑制评论区缩窗。
  // model 晚于 frame 绑定时由 DKVideoPageChrome.xm 的 willDisplay 补正。
  CGRect DKVideoContainerTargetFrame(UIView *view) {
@@ -77,37 +75,65 @@
  
      // 仅作用于主窗口，排除画中画与横屏浮层窗口（入窗前 window 为 nil 的评论画中画另由
      // DKCommentFullBackdrop.xm 拦截）。
-@@ -116,6 +140,14 @@
+@@ -116,6 +136,15 @@
      if (!owner) return CGRectNull;
  
      if ([owner isKindOfClass:DKMergeClass()]) {
 +        if (!DKFreezeVideoOnCommentOn()) {
++            if (DKCommentPanelActiveForView(view)) return CGRectNull;
 +            UIView *parent = view.superview;
 +            CGFloat parentH = parent ? CGRectGetHeight(parent.bounds) : 0.0;
 +            BOOL looksShrunk = fabs(CGRectGetMinX(frame)) > kDKGeometryTolerance
 +                            || fabs(CGRectGetMinY(frame)) > kDKGeometryTolerance
 +                            || (parentH > 0.0 && CGRectGetHeight(frame) < parentH * 0.85);
-+            if (looksShrunk || DKCommentPanelActiveForView(view)) return CGRectNull;
++            if (looksShrunk) return CGRectNull;
 +        }
          CGRect target = DKVideoContainerTargetFrame(view);
          if (CGRectIsNull(target) || DKRectsClose(frame, target)) return CGRectNull;
          if (fabs(CGRectGetMinX(frame)) > kDKGeometryTolerance
-@@ -166,4 +198,12 @@
+@@ -166,4 +195,15 @@
              for (NSUInteger i = 0; i < gRestoreCount; i++) gRestoreHooks[i]();
          });
      });
 +
 +    DKSettingsRegister(DKKeyFreezeVideoOnComment, ^AWESettingItemModel *{
-+        return DKMakeSwitch(
++        AWESettingItemModel *item = DKMakeSwitch(
 +            DKKeyFreezeVideoOnComment,
 +            @"评论区冻结视频",
 +            @"开启后打开评论区时视频保持全屏铺底；关闭则恢复原生缩窗至上半屏"
 +        );
++        return DKSettingsOnChange(item, ^{
++            DKReapplyVideoFullscreenForWindow(nil);
++        });
 +    });
  }
 --- a/src/Features/VideoFullscreen/DKVideoPageChrome.xm	2026-12-27 12:24:48.193335233 +0800
-+++ b/src/Features/VideoFullscreen/DKVideoPageChrome.xm	2026-12-27 16:28:40.262667009 +0800
-@@ -61,6 +61,7 @@
++++ b/src/Features/VideoFullscreen/DKVideoPageChrome.xm	2026-12-27 16:55:52.574729777 +0800
+@@ -58,9 +58,31 @@
+             (unsigned long)gPinWillDisplay, (unsigned long)gPinLayout];
+ }
+ 
++static NSHashTable<UIViewController *> *gActiveCommentPanels = nil;
++static NSHashTable<UIViewController *> *gKnownMergeControllers = nil;
++static char kDKMergeShrunkForCommentKey;
++
++BOOL DKCommentPanelTrackedOnWindow(UIWindow *window) {
++    if (!gActiveCommentPanels || gActiveCommentPanels.count == 0) return NO;
++    for (UIViewController *panel in gActiveCommentPanels.allObjects) {
++        UIWindow *panelWindow = panel.viewIfLoaded.window;
++        if (!panelWindow || !window || panelWindow == window) return YES;
++    }
++    return NO;
++}
++
++BOOL DKMergeIsCommentShrunk(UIView *view) {
++    if (!view) return NO;
++    UIResponder *owner = view.nextResponder;
++    Class mergeCls = DKMergeClass();
++    if (!mergeCls || ![owner isKindOfClass:mergeCls]) return NO;
++    return objc_getAssociatedObject(owner, &kDKMergeShrunkForCommentKey) != nil;
++}
++
  static BOOL DKPinMergeToTarget(UIViewController *merge) {
      UIView *view = merge.viewIfLoaded;
      if (!view) return NO;
@@ -115,7 +141,95 @@
  
      CGRect target = DKVideoContainerTargetFrame(view);
      if (CGRectIsNull(target) || DKRectsClose(view.frame, target)) return NO;
-@@ -81,9 +82,9 @@
+@@ -69,21 +91,99 @@
+     return YES;
+ }
+ 
++static void DKPinMergesNow(UIWindow *window, BOOL forceClearShrink) {
++    if (!gKnownMergeControllers) return;
++    for (UIViewController *merge in gKnownMergeControllers.allObjects) {
++        UIView *view = merge.viewIfLoaded;
++        if (!view) continue;
++        if (window && view.window && view.window != window) continue;
++        if (forceClearShrink) {
++            objc_setAssociatedObject(merge, &kDKMergeShrunkForCommentKey, nil,
++                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++        }
++        if (DKPinMergeToTarget(merge)) gPinLayout++;
++    }
++}
++
++void DKReapplyVideoFullscreenForWindow(UIWindow *window) {
++    if (!NSThread.isMainThread) {
++        dispatch_async(dispatch_get_main_queue(), ^{
++            DKReapplyVideoFullscreenForWindow(window);
++        });
++        return;
++    }
++    if (!DKFreezeVideoOnCommentOn() && DKCommentPanelTrackedOnWindow(window)) return;
++
++    DKPinMergesNow(window, YES);
++    __weak UIWindow *weakWindow = window;
++    dispatch_async(dispatch_get_main_queue(), ^{
++        UIWindow *target = weakWindow;
++        if (!DKFreezeVideoOnCommentOn() && DKCommentPanelTrackedOnWindow(target)) return;
++        DKPinMergesNow(target, YES);
++    });
++    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.18 * NSEC_PER_SEC)),
++                   dispatch_get_main_queue(), ^{
++        UIWindow *target = weakWindow;
++        if (!DKFreezeVideoOnCommentOn() && DKCommentPanelTrackedOnWindow(target)) return;
++        DKPinMergesNow(target, YES);
++    });
++}
++
++%hook AWECommentContainerViewController
++
++- (void)viewWillAppear:(BOOL)animated {
++    if (gActiveCommentPanels) [gActiveCommentPanels addObject:self];
++    %orig;
++}
++
++- (void)viewDidAppear:(BOOL)animated {
++    if (gActiveCommentPanels) [gActiveCommentPanels addObject:self];
++    %orig;
++}
++
++- (void)viewWillDisappear:(BOOL)animated {
++    id<UIViewControllerTransitionCoordinator> tc = self.transitionCoordinator;
++    BOOL interactive = tc && tc.isInteractive;
++    UIWindow *window = self.viewIfLoaded.window;
++    if (!interactive && gActiveCommentPanels) {
++        [gActiveCommentPanels removeObject:self];
++    }
++    %orig;
++    if (!interactive && !DKFreezeVideoOnCommentOn() && !DKCommentPanelTrackedOnWindow(window)) {
++        DKReapplyVideoFullscreenForWindow(window);
++    }
++}
++
++- (void)viewDidDisappear:(BOOL)animated {
++    UIWindow *window = self.viewIfLoaded.window;
++    if (gActiveCommentPanels) [gActiveCommentPanels removeObject:self];
++    %orig;
++    if (!DKFreezeVideoOnCommentOn() && !DKCommentPanelTrackedOnWindow(window)) {
++        DKReapplyVideoFullscreenForWindow(window);
++    }
++}
++
++%end
++
+ %hook AWEDPlayerViewController_Merge
+ 
+ - (void)willDisplay {
++    if (gKnownMergeControllers) [gKnownMergeControllers addObject:self];
+     %orig;
+     if (DKPinMergeToTarget(self)) gPinWillDisplay++;
+ }
+ 
+ - (void)viewDidLayoutSubviews {
++    if (gKnownMergeControllers) [gKnownMergeControllers addObject:self];
+     %orig;
      if (DKPinMergeToTarget(self)) gPinLayout++;
  }
  
@@ -124,10 +238,12 @@
  - (void)videoDidShrink {
 -    if (!DKVideoFullscreenOn() && !DKCommentFreezeOn()) {
 +    if (!DKFreezeVideoOnCommentOn()) {
++        objc_setAssociatedObject(self, &kDKMergeShrunkForCommentKey, @YES,
++                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
          %orig;
          return;
      }
-@@ -396,7 +397,7 @@
+@@ -396,7 +496,7 @@
  
  - (void)updateShrinkState:(BOOL)shrink insets:(UIEdgeInsets)insets animated:(BOOL)animated {
      // 抑制时直接返回不重传 insets，放行时走裸 %orig 原样透传。
@@ -136,7 +252,7 @@
      %orig;
  }
  
-@@ -404,7 +405,7 @@
+@@ -404,7 +504,7 @@
                     insets:(UIEdgeInsets)insets
                   animated:(BOOL)animated
          animationDuration:(double)duration {
@@ -145,7 +261,7 @@
      %orig;
  }
  
-@@ -462,12 +463,12 @@
+@@ -462,12 +562,12 @@
      return nil;
  }
  
@@ -160,8 +276,16 @@
          UIView *cover = DKFindHUDStatusBarCover(hudView);
          if (cover) {
              cover.hidden = YES;
+@@ -869,5 +969,7 @@
+ 
+ %ctor {
+     gDKManagedVisualViews = [NSHashTable weakObjectsHashTable];
++    gActiveCommentPanels = [NSHashTable weakObjectsHashTable];
++    gKnownMergeControllers = [NSHashTable weakObjectsHashTable];
+     DKVideoFullscreenRegisterRestore(DKPageChromeVisualRestore);
+ }
 --- a/src/Settings/DKSettingsLayout.m	2026-12-27 12:24:48.195227688 +0800
-+++ b/src/Settings/DKSettingsLayout.m	2026-12-27 16:28:40.265870384 +0800
++++ b/src/Settings/DKSettingsLayout.m	2026-12-27 16:55:52.577901895 +0800
 @@ -407,6 +407,7 @@
      DKSettingsPage *enhance = DKPage(@"功能增强", @"ic_squaresplit_outlined_20", @[
          DKSection(@"视频", @[
@@ -171,7 +295,7 @@
              DKRow(DKKeyProgressPlayedOnly, @"ic_playerarrow_outlined"),
              DKRow(DKKeyProgressTimeStyle, @"ic_clock_outlined_20"),
 --- a/src/Shared/DKKeys.h	2026-12-27 12:24:48.198999301 +0800
-+++ b/src/Shared/DKKeys.h	2026-12-27 16:28:40.269900078 +0800
++++ b/src/Shared/DKKeys.h	2026-12-27 16:55:52.581629606 +0800
 @@ -13,6 +13,8 @@
  
  // 首页、朋友页、好友聊天页、搜索页、其他用户作品页统一由这一个开关控制。
