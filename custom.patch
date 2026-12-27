@@ -1,6 +1,6 @@
 diff -ruN '--exclude=.git' dy-orig/src/Features/VideoFullscreen/DKVideoGeometry.xm dykiller-src/src/Features/VideoFullscreen/DKVideoGeometry.xm
 --- dy-orig/src/Features/VideoFullscreen/DKVideoGeometry.xm	2026-12-27 12:24:48.193335233 +0800
-+++ dykiller-src/src/Features/VideoFullscreen/DKVideoGeometry.xm	2026-12-27 12:24:44.018065030 +0800
++++ dykiller-src/src/Features/VideoFullscreen/DKVideoGeometry.xm	2026-12-27 12:52:56.001323012 +0800
 @@ -25,7 +25,7 @@
  }
  
@@ -10,3 +10,37 @@ diff -ruN '--exclude=.git' dy-orig/src/Features/VideoFullscreen/DKVideoGeometry.
  }
  
  void DKVideoFullscreenRegisterRestore(void (*restore)(void)) {
+@@ -86,9 +86,11 @@
+     CGFloat height = CGRectGetHeight(parent.bounds);
+     if (width <= 0.0 || height <= 0.0) return CGRectNull;
+ 
++    CGFloat full = DKFullCellHeight(view);
++    // mod: 评论区缩窗时父视图变矮，放行原生缩小，不钉满屏
++    if (full > 0 && height < full - 50) return CGRectNull;
+     if (DKVideoFullscreenOn()
+         && DKMergeCanCoverScreen((AWEDPlayerViewController_Merge *)view.nextResponder)) {
+-        CGFloat full = DKFullCellHeight(view);
+         if (full > height) height = full;
+     }
+     return CGRectMake(0.0, 0.0, width, height);
+diff -ruN '--exclude=.git' dy-orig/src/Features/VideoFullscreen/DKVideoPageChrome.xm dykiller-src/src/Features/VideoFullscreen/DKVideoPageChrome.xm
+--- dy-orig/src/Features/VideoFullscreen/DKVideoPageChrome.xm	2026-12-27 12:24:48.193335233 +0800
++++ dykiller-src/src/Features/VideoFullscreen/DKVideoPageChrome.xm	2026-12-27 12:52:56.001661500 +0800
+@@ -396,7 +396,7 @@
+ 
+ - (void)updateShrinkState:(BOOL)shrink insets:(UIEdgeInsets)insets animated:(BOOL)animated {
+     // 抑制时直接返回不重传 insets，放行时走裸 %orig 原样透传。
+-    if (shrink && (DKVideoFullscreenOn() || DKCommentFreezeOn())) return;
++    if (shrink && DKCommentFreezeOn()) return; // mod: 全屏不拦缩窗
+     %orig;
+ }
+ 
+@@ -404,7 +404,7 @@
+                    insets:(UIEdgeInsets)insets
+                  animated:(BOOL)animated
+         animationDuration:(double)duration {
+-    if (shrink && (DKVideoFullscreenOn() || DKCommentFreezeOn())) return;
++    if (shrink && DKCommentFreezeOn()) return; // mod: 全屏不拦缩窗
+     %orig;
+ }
+ 
