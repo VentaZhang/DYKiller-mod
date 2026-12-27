@@ -1,51 +1,183 @@
-diff -ruN '--exclude=.git' dy-orig/src/Features/VideoFullscreen/DKVideoGeometry.xm dykiller-src/src/Features/VideoFullscreen/DKVideoGeometry.xm
---- dy-orig/src/Features/VideoFullscreen/DKVideoGeometry.xm	2026-12-27 12:24:48.193335233 +0800
-+++ dykiller-src/src/Features/VideoFullscreen/DKVideoGeometry.xm	2026-12-27 14:07:14.765118687 +0800
-@@ -21,11 +21,11 @@
- static NSUInteger gRestoreCount = 0;
+--- a/src/Features/VideoFullscreen/DKVideoFeedTable.xm	2026-12-27 12:24:48.193335233 +0800
++++ b/src/Features/VideoFullscreen/DKVideoFeedTable.xm	2026-12-27 16:28:40.262352848 +0800
+@@ -216,7 +216,7 @@
+ // iPad 旋转会通过 autoresizing 同时增减 HUD 高度；评论原生缩小态继续由宿主管理。
+ static BOOL DKFeedHUDPinsBothDirections(UIView *view) {
+     if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPad) return NO;
+-    if (DKCommentFreezeOn()) return YES;
++    if (DKFreezeVideoOnCommentOn()) return YES;
+     id owner = view.nextResponder;
+     return [owner respondsToSelector:@selector(isCommentVCShowing)] && ![owner isCommentVCShowing];
+ }
+--- a/src/Features/VideoFullscreen/DKVideoFullscreen.h	2026-12-27 12:24:48.193335233 +0800
++++ b/src/Features/VideoFullscreen/DKVideoFullscreen.h	2026-12-27 16:28:40.262454630 +0800
+@@ -12,9 +12,15 @@
+ /// 视频全屏总开关。
+ BOOL DKVideoFullscreenOn(void);
  
- BOOL DKVideoFullscreenOn(void) {
--    return DKPrefBool(DKKeyVideoFullscreen);
-+    return NO; // mod v4: 关全屏钉位，评论原生缩小
+-/// 评论区几何冻结开关（评论区液态玻璃开启时生效）。
++/// 评论区几何冻结开关（评论区液态玻璃开启时生效，供弹幕/全屏评论背板使用）。
+ BOOL DKCommentFreezeOn(void);
+ 
++/// 评论区冻结视频独立开关（默认关闭；开启后打开评论区时保持视频全屏铺底）。
++BOOL DKFreezeVideoOnCommentOn(void);
++
++/// 当前视频容器上下文是否处于评论区打开态（综合面板槽位、全屏评论与宿主 isCommentVCShowing）。
++BOOL DKCommentPanelActiveForView(UIView *view);
++
+ /// 视频容器当前应有的目标 frame；未生效或条件不足时返回 CGRectNull。
+ CGRect DKVideoContainerTargetFrame(UIView *view);
+ 
+--- a/src/Features/VideoFullscreen/DKVideoGeometry.xm	2026-12-27 12:24:48.193335233 +0800
++++ b/src/Features/VideoFullscreen/DKVideoGeometry.xm	2026-12-27 16:28:40.262536443 +0800
+@@ -6,6 +6,7 @@
+ #import "DKPlaybackOverlay.h"
+ #import "DKTabBarBackdrop.h"
+ #import "DKTabBarPageImmersion.h"
++#import "DKCommentGlass.h"
+ #import "DKGlassGuard.h"
+ #import "DKKeys.h"
+ #import "DKSettings.h"
+@@ -28,6 +29,28 @@
+     return DKGlassOSAvailable() && DKPrefBool(DKKeyCommentGlass);
  }
  
- BOOL DKCommentFreezeOn(void) {
--    return DKGlassOSAvailable() && DKPrefBool(DKKeyCommentGlass);
-+    return NO; // mod: 评论玻璃保留，视频恢复缩小
- }
- 
++BOOL DKFreezeVideoOnCommentOn(void) {
++    return DKPrefBool(DKKeyFreezeVideoOnComment);
++}
++
++BOOL DKCommentPanelActiveForView(UIView *view) {
++    if (DKCommentFullPanelOnScreen()) return YES;
++
++    UIView *slot = DKCommentGlassCurrentSlot();
++    if (slot && slot.window && !slot.hidden && slot.alpha > 0.01) {
++        if (!view || !view.window || slot.window == view.window) return YES;
++    }
++
++    UIResponder *responder = view.nextResponder;
++    for (NSUInteger i = 0; responder && i < 16; i++, responder = responder.nextResponder) {
++        if ([responder respondsToSelector:@selector(isCommentVCShowing)]
++            && [(id)responder isCommentVCShowing]) {
++            return YES;
++        }
++    }
++    return NO;
++}
++
  void DKVideoFullscreenRegisterRestore(void (*restore)(void)) {
-@@ -86,9 +86,11 @@
-     CGFloat height = CGRectGetHeight(parent.bounds);
-     if (width <= 0.0 || height <= 0.0) return CGRectNull;
+     if (!restore || gRestoreCount >= sizeof(gRestoreHooks) / sizeof(gRestoreHooks[0])) return;
+     gRestoreHooks[gRestoreCount++] = restore;
+@@ -74,7 +97,8 @@
+ // 视频容器目标 frame：全屏且比例达标时拉满 Cell 满高，其余情况钉在父视图自然满幅以抑制评论区缩窗。
+ // model 晚于 frame 绑定时由 DKVideoPageChrome.xm 的 willDisplay 补正。
+ CGRect DKVideoContainerTargetFrame(UIView *view) {
+-    if (!DKVideoFullscreenOn() && !DKCommentFreezeOn()) return CGRectNull;
++    if (!DKVideoFullscreenOn() && !DKFreezeVideoOnCommentOn()) return CGRectNull;
++    if (!DKFreezeVideoOnCommentOn() && DKCommentPanelActiveForView(view)) return CGRectNull;
  
-+    CGFloat full = DKFullCellHeight(view);
-+    // mod: 评论区缩窗时父视图变矮，放行原生缩小，不钉满屏
-+    if (full > 0 && height < full - 10) return CGRectNull; // mod v3 放宽
-     if (DKVideoFullscreenOn()
-         && DKMergeCanCoverScreen((AWEDPlayerViewController_Merge *)view.nextResponder)) {
--        CGFloat full = DKFullCellHeight(view);
-         if (full > height) height = full;
+     // 仅作用于主窗口，排除画中画与横屏浮层窗口（入窗前 window 为 nil 的评论画中画另由
+     // DKCommentFullBackdrop.xm 拦截）。
+@@ -116,6 +140,14 @@
+     if (!owner) return CGRectNull;
+ 
+     if ([owner isKindOfClass:DKMergeClass()]) {
++        if (!DKFreezeVideoOnCommentOn()) {
++            UIView *parent = view.superview;
++            CGFloat parentH = parent ? CGRectGetHeight(parent.bounds) : 0.0;
++            BOOL looksShrunk = fabs(CGRectGetMinX(frame)) > kDKGeometryTolerance
++                            || fabs(CGRectGetMinY(frame)) > kDKGeometryTolerance
++                            || (parentH > 0.0 && CGRectGetHeight(frame) < parentH * 0.85);
++            if (looksShrunk || DKCommentPanelActiveForView(view)) return CGRectNull;
++        }
+         CGRect target = DKVideoContainerTargetFrame(view);
+         if (CGRectIsNull(target) || DKRectsClose(frame, target)) return CGRectNull;
+         if (fabs(CGRectGetMinX(frame)) > kDKGeometryTolerance
+@@ -166,4 +198,12 @@
+             for (NSUInteger i = 0; i < gRestoreCount; i++) gRestoreHooks[i]();
+         });
+     });
++
++    DKSettingsRegister(DKKeyFreezeVideoOnComment, ^AWESettingItemModel *{
++        return DKMakeSwitch(
++            DKKeyFreezeVideoOnComment,
++            @"评论区冻结视频",
++            @"开启后打开评论区时视频保持全屏铺底；关闭则恢复原生缩窗至上半屏"
++        );
++    });
+ }
+--- a/src/Features/VideoFullscreen/DKVideoPageChrome.xm	2026-12-27 12:24:48.193335233 +0800
++++ b/src/Features/VideoFullscreen/DKVideoPageChrome.xm	2026-12-27 16:28:40.262667009 +0800
+@@ -61,6 +61,7 @@
+ static BOOL DKPinMergeToTarget(UIViewController *merge) {
+     UIView *view = merge.viewIfLoaded;
+     if (!view) return NO;
++    if (!DKFreezeVideoOnCommentOn() && DKCommentPanelActiveForView(view)) return NO;
+ 
+     CGRect target = DKVideoContainerTargetFrame(view);
+     if (CGRectIsNull(target) || DKRectsClose(view.frame, target)) return NO;
+@@ -81,9 +82,9 @@
+     if (DKPinMergeToTarget(self)) gPinLayout++;
+ }
+ 
+-// 视频全屏或评论冻结开启时拦截评论区缩窗。
++// 仅在「评论区冻结视频」独立开关开启时拦截评论区缩窗。
+ - (void)videoDidShrink {
+-    if (!DKVideoFullscreenOn() && !DKCommentFreezeOn()) {
++    if (!DKFreezeVideoOnCommentOn()) {
+         %orig;
+         return;
      }
-     return CGRectMake(0.0, 0.0, width, height);
-diff -ruN '--exclude=.git' dy-orig/src/Features/VideoFullscreen/DKVideoPageChrome.xm dykiller-src/src/Features/VideoFullscreen/DKVideoPageChrome.xm
---- dy-orig/src/Features/VideoFullscreen/DKVideoPageChrome.xm	2026-12-27 12:24:48.193335233 +0800
-+++ dykiller-src/src/Features/VideoFullscreen/DKVideoPageChrome.xm	2026-12-27 12:52:56.001661500 +0800
-@@ -396,7 +396,7 @@
+@@ -396,7 +397,7 @@
  
  - (void)updateShrinkState:(BOOL)shrink insets:(UIEdgeInsets)insets animated:(BOOL)animated {
      // 抑制时直接返回不重传 insets，放行时走裸 %orig 原样透传。
 -    if (shrink && (DKVideoFullscreenOn() || DKCommentFreezeOn())) return;
-+    if (shrink && DKCommentFreezeOn()) return; // mod: 全屏不拦缩窗
++    if (shrink && DKFreezeVideoOnCommentOn()) return;
      %orig;
  }
  
-@@ -404,7 +404,7 @@
+@@ -404,7 +405,7 @@
                     insets:(UIEdgeInsets)insets
                   animated:(BOOL)animated
          animationDuration:(double)duration {
 -    if (shrink && (DKVideoFullscreenOn() || DKCommentFreezeOn())) return;
-+    if (shrink && DKCommentFreezeOn()) return; // mod: 全屏不拦缩窗
++    if (shrink && DKFreezeVideoOnCommentOn()) return;
      %orig;
  }
  
+@@ -462,12 +463,12 @@
+     return nil;
+ }
+ 
+-// 视频全屏或评论冻结任一开启即隐藏评论态顶部黑遮罩（含横屏）。
++// 仅在「评论区冻结视频」开启时隐藏评论态顶部黑遮罩（含横屏）。
+ void DKHUDStatusBarCoverSync(UIViewController *interaction) {
+     UIView *hudView = interaction.viewIfLoaded;
+     if (!hudView) return;
+ 
+-    if (DKVideoFullscreenOn() || DKCommentFreezeOn()) {
++    if (DKFreezeVideoOnCommentOn()) {
+         UIView *cover = DKFindHUDStatusBarCover(hudView);
+         if (cover) {
+             cover.hidden = YES;
+--- a/src/Settings/DKSettingsLayout.m	2026-12-27 12:24:48.195227688 +0800
++++ b/src/Settings/DKSettingsLayout.m	2026-12-27 16:28:40.265870384 +0800
+@@ -407,6 +407,7 @@
+     DKSettingsPage *enhance = DKPage(@"功能增强", @"ic_squaresplit_outlined_20", @[
+         DKSection(@"视频", @[
+             DKRow(DKKeyVideoFullscreen, @"ic_fullscreen_outlined_16"),
++            DKRow(DKKeyFreezeVideoOnComment, @"ic_comment_outlined_20"),
+             DKRow(DKKeyProgressAlwaysVisible, @"ic_playertime_outlined_20"),
+             DKRow(DKKeyProgressPlayedOnly, @"ic_playerarrow_outlined"),
+             DKRow(DKKeyProgressTimeStyle, @"ic_clock_outlined_20"),
+--- a/src/Shared/DKKeys.h	2026-12-27 12:24:48.198999301 +0800
++++ b/src/Shared/DKKeys.h	2026-12-27 16:28:40.269900078 +0800
+@@ -13,6 +13,8 @@
+ 
+ // 首页、朋友页、好友聊天页、搜索页、其他用户作品页统一由这一个开关控制。
+ static NSString *const DKKeyVideoFullscreen = @"DYKillerVideoFullscreen";
++// 评论区打开时是否冻结视频（默认关闭；关闭后恢复原生缩窗至上半屏）。
++static NSString *const DKKeyFreezeVideoOnComment = @"DYKillerFreezeVideoOnComment";
+ static NSString *const DKKeyBlockFeedNowPlaying = @"DYKillerBlockFeedNowPlaying";
+ 
+ #pragma mark - 功能组：评论区
