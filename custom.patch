@@ -1,6 +1,6 @@
 diff -ruN '--exclude=.git' dy-orig/src/Features/VideoFullscreen/DKVideoGeometry.xm dykiller-src/src/Features/VideoFullscreen/DKVideoGeometry.xm
 --- dy-orig/src/Features/VideoFullscreen/DKVideoGeometry.xm	2026-12-27 12:24:48.193335233 +0800
-+++ dykiller-src/src/Features/VideoFullscreen/DKVideoGeometry.xm	2026-12-27 12:52:56.001323012 +0800
++++ dykiller-src/src/Features/VideoFullscreen/DKVideoGeometry.xm	2026-12-27 13:15:51.332423705 +0800
 @@ -25,7 +25,7 @@
  }
  
@@ -16,7 +16,7 @@ diff -ruN '--exclude=.git' dy-orig/src/Features/VideoFullscreen/DKVideoGeometry.
  
 +    CGFloat full = DKFullCellHeight(view);
 +    // mod: 评论区缩窗时父视图变矮，放行原生缩小，不钉满屏
-+    if (full > 0 && height < full - 50) return CGRectNull;
++    if (full > 0 && height < full - 10) return CGRectNull; // mod v3 放宽
      if (DKVideoFullscreenOn()
          && DKMergeCanCoverScreen((AWEDPlayerViewController_Merge *)view.nextResponder)) {
 -        CGFloat full = DKFullCellHeight(view);
