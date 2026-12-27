@@ -1,0 +1,27 @@
+name: Build DYKiller-mod
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Clone upstream and patch
+        run: |
+          git clone --depth 1 https://github.com/HierarchThurs/DYKiller.git upstream
+          cd upstream && git apply ../custom.patch
+      - name: Install Theos and ldid
+        run: |
+          brew install ldid
+          git clone --recursive https://github.com/roothide/theos.git $HOME/theos
+      - name: Build
+        run: |
+          export THEOS=$HOME/theos
+          cd upstream && make package FINALPACKAGE=1
+          mkdir -p ../artifacts && cp packages/* ../artifacts/ 2>/dev/null; ls -lh ../artifacts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DYKiller-mod
+          path: artifacts/
