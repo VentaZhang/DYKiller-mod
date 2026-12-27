@@ -1,0 +1,12 @@
+diff -ruN '--exclude=.git' dy-orig/src/Features/VideoFullscreen/DKVideoGeometry.xm dykiller-src/src/Features/VideoFullscreen/DKVideoGeometry.xm
+--- dy-orig/src/Features/VideoFullscreen/DKVideoGeometry.xm	2026-12-27 12:24:48.193335233 +0800
++++ dykiller-src/src/Features/VideoFullscreen/DKVideoGeometry.xm	2026-12-27 12:24:44.018065030 +0800
+@@ -25,7 +25,7 @@
+ }
+ 
+ BOOL DKCommentFreezeOn(void) {
+-    return DKGlassOSAvailable() && DKPrefBool(DKKeyCommentGlass);
++    return NO; // mod: 评论玻璃保留，视频恢复缩小
+ }
+ 
+ void DKVideoFullscreenRegisterRestore(void (*restore)(void)) {
